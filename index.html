@@ -182,7 +182,7 @@ if(!window.THREE){fail('δεν φορτώθηκε η βιβλιοθήκη 3D');r
 const cv=document.getElementById('c');
 let R;try{R=new THREE.WebGLRenderer({canvas:cv,antialias:true});}catch(e){fail('χρειάζεται WebGL');return;}
 const small=Math.min(innerWidth,innerHeight)<600;
-R.setPixelRatio(Math.min(devicePixelRatio||1,small?1.5:2));
+R.setPixelRatio(Math.min(devicePixelRatio||1,2));
 R.outputEncoding=THREE.sRGBEncoding;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=0.82;
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 const S=new THREE.Scene();S.fog=new THREE.Fog(0xd5dfe6,140,460);
@@ -1053,11 +1053,20 @@ function placeStick(){const bar=document.getElementById('bar'),st=document.getEl
 addEventListener('resize',placeStick);placeStick();
 
 // ---------- loop ----------
-function size(){const w=cv.clientWidth,h=cv.clientHeight,pr=R.getPixelRatio();if(cv.width!==Math.round(w*pr)||cv.height!==Math.round(h*pr)){R.setSize(w,h,false);cam.aspect=w/h;cam.fov=mode==='walk'?72:(w<h?58:42);cam.updateProjectionMatrix();}}
+function size(){const w=cv.clientWidth,h=cv.clientHeight,pr=R.getPixelRatio();if(cv.width!==Math.floor(w*pr)||cv.height!==Math.floor(h*pr)){R.setSize(w,h,false);cam.aspect=w/h;cam.fov=mode==='walk'?72:(w<h?58:42);cam.updateProjectionMatrix();}}
 setMode('orbit');let last=performance.now();
 envMats=new Set();S.traverse(o=>{if(o.material)[].concat(o.material).forEach(mm=>{if(mm.isMeshStandardMaterial){if(mm.userData.e0===undefined)mm.userData.e0=mm.envMapIntensity;envMats.add(mm);}});});update();
 const _q=new THREE.Quaternion(),_v=new THREE.Vector3();
-let prMax=Math.min(devicePixelRatio||1,small?1.5:2),pr=prMax,fpsT=0,fpsN=0;
+// sharpness: full screen resolution while the picture stands still, a little less only while moving and only if the device cannot keep up.
+// a steady 30 fps (iPhone low power mode) is not treated as a slow device
+const RES=(function(){const dpr=devicePixelRatio||1,top=Math.min(dpr,2),floor=Math.min(dpr,1.5);let mv=top,st=Math.min(dpr,small?3:2),cur=top,still=0,T=0,N=0;const lp=new THREE.Vector3(1e9,0,0),lq=new THREE.Quaternion();
+ return raw=>{const moved=lp.distanceToSquared(cam.position)>1e-6||Math.abs(lq.dot(cam.quaternion))<1-1e-7,busy=window.__giReady!==true||!window.__giIdle();lp.copy(cam.position);lq.copy(cam.quaternion);still=moved||busy?0:still+raw;
+  const calm=still>.35,want=calm?st:mv;
+  if(want!==cur){cur=want;R.setPixelRatio(cur);T=N=0;return;}
+  if(raw>.4||busy){T=N=0;return;}
+  T+=raw;N++;if(T<1.2)return;const fps=N/T;T=N=0;
+  if(calm){if(fps<20)st=Math.max(top,st-.5);}
+  else if(fps<27||(fps>32&&fps<42))mv=Math.max(floor,mv-.25);else if(fps>55)mv=Math.min(top,mv+.25);};})();
 // ---------- indoor daylight: light that comes in through the glass, bounces off floors and walls and fades with distance ----------
 // the house is turned into a coarse 10 cm grid once, a cloud of probes (every 30 cm) looks around in it, and every change of hour or lamps re-lights them.
 // it only changes how surfaces are lit indoors; no geometry, dimension, colour or material is touched
@@ -1183,7 +1192,7 @@ const vec3 giMn=vec3(${O0.map(v=>v.toFixed(3)).join(',')}),giSz=vec3(${[NX,NY,NZ
 })();
 function frame(now){const raw=(now-last)/1000,dt=Math.min(.05,raw);last=now;
  WAT.t.value=now/1000;if(CAU){const day=Math.max(0,Math.min(1,sunDirAll.y*3))*(1-NIGHT),pl=LG.W.on?LG.W.dim:0;CAU.uI.value=.55*day;CAU.uN.value=.45*pl*NIGHT;}if(sun.shadow.map){SHU.uSM.value=sun.shadow.map.texture;SHU.uSMat.value.copy(sun.shadow.matrix);}SHU.uSun.value.copy(sunDirAll);if(RFL){RFL.uR.value.set(-sunDirAll.x,sunDirAll.y,-sunDirAll.z).normalize();RFL.uI.value=.5*Math.max(0,Math.min(1,(sunDirAll.y-.03)*4))*(1-NIGHT);}
- fpsT+=raw;fpsN++;if(fpsT>1.2){const fps=fpsN/fpsT;fpsT=0;fpsN=0;const np=fps<42?Math.max(.75,pr-.25):(fps>57?Math.min(prMax,pr+.125):pr);if(np!==pr){pr=np;R.setPixelRatio(pr);}}
+ RES(raw);
  size();
  sections.forEach(p=>{const tx=-2.73+p.userData.slot*SW+.01,dx=tx-p.position.x,st=2.2*dt;if(dx)R.shadowMap.needsUpdate=true;p.position.x=Math.abs(dx)<st?tx:p.position.x+Math.sign(dx)*st;});
  if(mode==='walk')walkStep(dt);else place();fitShadow();sky.position.copy(cam.position);
