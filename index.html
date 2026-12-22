@@ -1139,7 +1139,7 @@ const GI=(function(){
  // shader hook, shared by every lit material
  const VP='varying vec3 vGI;\n',FP=`varying vec3 vGI;uniform highp sampler3D giA;uniform highp sampler3D giB;uniform highp sampler3D giO;uniform float giW;uniform vec3 giF;uniform float giX;uniform vec3 giSk,giGd;
 bool giBx(vec3 p,vec3 a,vec3 b){return all(greaterThan(p,a))&&all(lessThan(p,b));}
-bool giRoom(vec3 p){return giBx(p,vec3(.2,-2.95,7.1),vec3(10.25,.12,13.6))||giBx(p,vec3(.17,.12,6.73),vec3(10.35,3.3,13.63))||giBx(p,vec3(5.26,.12,.1),vec3(10.35,3.3,6.8))||giBx(p,vec3(2.98,3.2,1.05),vec3(10.31,6.75,13.64));}
+bool giRoom(vec3 p){return giBx(p,vec3(.2,-2.95,7.1),vec3(10.25,.12,13.6))||giBx(p,vec3(.17,.12,6.73),vec3(10.35,3.3,13.63))||giBx(p,vec3(5.26,.12,.1),vec3(10.35,3.3,6.8))||giBx(p,vec3(2.98,3.2,1.05),vec3(10.31,6.6,13.64))||giBx(p,vec3(6.55,6.5,7.13),vec3(7.68,6.85,12.35));}
 const vec3 giMn=vec3(${O0.map(v=>v.toFixed(3)).join(',')}),giSz=vec3(${[NX,NY,NZ].map(v=>(v*vs).toFixed(3)).join(',')});
 `;
  // only surfaces facing the rooms (basement, ground floor and its wing, first floor); facades, veranda and garden keep their own light
