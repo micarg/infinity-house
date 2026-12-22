@@ -182,7 +182,9 @@ if(!window.THREE){fail('δεν φορτώθηκε η βιβλιοθήκη 3D');r
 const cv=document.getElementById('c');
 let R;try{R=new THREE.WebGLRenderer({canvas:cv,antialias:true});}catch(e){fail('χρειάζεται WebGL');return;}
 const small=Math.min(innerWidth,innerHeight)<600;
-R.setPixelRatio(Math.min(devicePixelRatio||1,2));
+// a lamp that is off, or too far to reach a surface, costs nothing: its shading is skipped per pixel (same picture, much faster)
+THREE.ShaderChunk.lights_fragment_begin=THREE.ShaderChunk.lights_fragment_begin.replace(/RE_Direct\( directLight, geometry, material, reflectedLight \);/g,'if(directLight.visible){RE_Direct( directLight, geometry, material, reflectedLight );}');
+R.setPixelRatio(Math.min(devicePixelRatio||1,small?1.5:2));
 R.outputEncoding=THREE.sRGBEncoding;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=0.82;
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 const S=new THREE.Scene();S.fog=new THREE.Fog(0xd5dfe6,140,460);
@@ -207,7 +209,7 @@ const sky=new THREE.Mesh(new THREE.SphereGeometry(600,32,16),skyMat);S.add(sky);
 // the same sky, re-shot for reflections whenever the sun moves (glass, pool water, metal)
 const ENV=(function(){const es=new THREE.Scene(),m=skyMat.clone();m.defines={ENVM:1};m.uniforms={sunDir:skyU.sunDir,glow:{value:.35},night:skyU.night,moonI:skyU.moonI,gnd:{value:new THREE.Vector3(.66,.64,.59)}};
  es.add(new THREE.Mesh(new THREE.SphereGeometry(50,32,16),m));const pg=new THREE.PMREMGenerator(R);let rt=null,at=-1e9,key='';
- return ()=>{const k=skyU.sunDir.value.toArray().map(v=>v.toFixed(2)).join()+skyU.night.value.toFixed(2),t=performance.now();if(k===key||t-at<250)return;key=k;at=t;const o=rt;rt=pg.fromScene(es,0.01);S.environment=rt.texture;if(o)o.dispose();};})();
+ return ()=>{const k=skyU.sunDir.value.toArray().map(v=>v.toFixed(2)).join()+skyU.night.value.toFixed(2),t=performance.now();if(k===key||t-at<250)return;key=k;at=t;const o=rt;rt=pg.fromScene(es,0.01);S.environment=rt.texture;if(o)o.dispose();return true;};})();
 ENV();
 
 // ---------- lights ----------
@@ -1058,20 +1060,23 @@ function placeStick(){const bar=document.getElementById('bar'),st=document.getEl
 addEventListener('resize',placeStick);placeStick();
 
 // ---------- loop ----------
-function size(){const w=cv.clientWidth,h=cv.clientHeight,pr=R.getPixelRatio();if(cv.width!==Math.floor(w*pr)||cv.height!==Math.floor(h*pr)){R.setSize(w,h,false);cam.aspect=w/h;cam.fov=mode==='walk'?72:(w<h?58:42);cam.updateProjectionMatrix();}}
+let _sw=0,_sh=0;function size(){const w=cv.clientWidth,h=cv.clientHeight,pr=R.getPixelRatio();if(cv.width!==Math.floor(w*pr)||cv.height!==Math.floor(h*pr))R.setSize(w,h,false);if(w!==_sw||h!==_sh){_sw=w;_sh=h;cam.aspect=w/h;cam.fov=mode==='walk'?72:(w<h?58:42);cam.updateProjectionMatrix();}}
 setMode('orbit');let last=performance.now();
 envMats=new Set();S.traverse(o=>{if(o.material)[].concat(o.material).forEach(mm=>{if(mm.isMeshStandardMaterial){if(mm.userData.e0===undefined)mm.userData.e0=mm.envMapIntensity;envMats.add(mm);}});});update();
 const _q=new THREE.Quaternion(),_v=new THREE.Vector3();
-// sharpness: full screen resolution while the picture stands still, a little less only while moving and only if the device cannot keep up.
-// a steady 30 fps (iPhone low power mode) is not treated as a slow device
-const RES=(function(){const dpr=devicePixelRatio||1,top=Math.min(dpr,2),floor=Math.min(dpr,1.5);let mv=top,st=Math.min(dpr,small?3:2),cur=top,still=0,T=0,N=0;const lp=new THREE.Vector3(1e9,0,0),lq=new THREE.Quaternion();
- return raw=>{const moved=lp.distanceToSquared(cam.position)>1e-6||Math.abs(lq.dot(cam.quaternion))<1-1e-7,busy=window.__giReady!==true||!window.__giIdle();lp.copy(cam.position);lq.copy(cam.quaternion);still=moved||busy?0:still+raw;
-  const calm=still>.35,want=calm?st:mv;
-  if(want!==cur){cur=want;R.setPixelRatio(cur);T=N=0;return;}
-  if(raw>.4||busy){T=N=0;return;}
-  T+=raw;N++;if(T<1.2)return;const fps=N/T;T=N=0;
-  if(calm){if(fps<20)st=Math.max(top,st-.5);}
-  else if(fps<27||(fps>32&&fps<42))mv=Math.max(floor,mv-.25);else if(fps>55)mv=Math.min(top,mv+.25);};})();
+// what to draw and how sharp. moving: light and quick, sharper if the device has power to spare. standing still: one picture at full screen
+// resolution, then nothing more is drawn until something changes (touch answers at once, phone stays cool). pool or person in view: keeps moving
+const RES=(function(){const dpr=devicePixelRatio||1,top=Math.min(dpr,2),floor=Math.min(dpr,small?1.25:1.5),full=Math.min(dpr,small?3:2);let mv=Math.min(dpr,small?1.5:2),live=top,cur=mv,still=0,T=0,N=0,drawn=0,age=0,wake=true,ow=0,oh=0;
+ const lp=new THREE.Vector3(1e9,0,0),lq=new THREE.Quaternion(),fr=new THREE.Frustum(),pm=new THREE.Matrix4(),pool=new THREE.Box3(new THREE.Vector3(POOL[0],-.3,POOL[1]),new THREE.Vector3(POOL[2],GL,POOL[3]));
+ const wk=()=>{wake=true;};['pointerdown','pointerup','click','input','change','keydown','wheel','touchmove','resize','pageshow','focus'].forEach(e=>addEventListener(e,wk,{capture:true,passive:true}));document.addEventListener('visibilitychange',wk);cv.addEventListener('webglcontextrestored',wk);
+ return (raw,changed)=>{age+=raw;const w=cv.clientWidth,h=cv.clientHeight,moved=lp.distanceToSquared(cam.position)>1e-7||1-Math.abs(lq.dot(cam.quaternion))>1e-9,busy=!!GI&&(window.__giReady!==true||!window.__giIdle());
+  if(moved||busy||changed||wake||w!==ow||h!==oh||R.shadowMap.needsUpdate)still=0;else still+=Math.min(raw,.06);wake=false;lp.copy(cam.position);lq.copy(cam.quaternion);ow=w;oh=h;
+  const calm=still>.25;let alive=false;if(calm){cam.updateMatrixWorld();fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));alive=person.visible||(pool.distanceToPoint(cam.position)<45&&fr.intersectsBox(pool));}
+  const want=calm?(alive?live:full):mv;if(want!==cur){cur=want;R.setPixelRatio(cur);T=N=0;drawn=0;return true;}
+  if(calm&&!alive){T=N=0;drawn+=raw;if(age<40&&drawn>3){drawn=0;return true;}return false;}
+  if(raw>.4||busy){T=N=0;return true;}
+  T+=raw;N++;if(T>1){const fps=N/T;T=N=0;if(calm){if(fps<40)live=Math.max(mv,live-.25);}else if(fps<48)mv=Math.max(floor,mv-.25);else if(fps>57)mv=Math.min(top,mv+.125);}
+  return true;};})();
 // ---------- indoor daylight: light that comes in through the glass, bounces off floors and walls and fades with distance ----------
 // the house is turned into a coarse 10 cm grid once, a cloud of probes (every 30 cm) looks around in it, and every change of hour or lamps re-lights them.
 // it only changes how surfaces are lit indoors; no geometry, dimension, colour or material is touched
@@ -1177,7 +1182,7 @@ const vec3 giMn=vec3(${O0.map(v=>v.toFixed(3)).join(',')}),giSz=vec3(${[NX,NY,NZ
  const hookAll=()=>S.traverse(o=>{if(o.material)[].concat(o.material).forEach(hook);});hookAll();
  // first pass shows at once, the extra bounces settle in over the next frames; a new hour restarts it
  let job=null,dirty=false,lit=false;function* work(){yield* relight();for(let n=0;n<5;n++){yield* bounce();smooth();upload();lit=true;yield;if(dirty&&n>0)return;}}
- let phase=0,fade=0,expo=1,key='',tk=0;const _g=new THREE.Vector3();
+ let settling=true,phase=0,fade=0,expo=1,key='',tk=0;const _g=new THREE.Vector3();
  function lumAt(v){const X=Math.floor((v.x-O0[0])/vs/PS),Y=Math.floor((v.y-O0[1])/vs/PS),Z=Math.floor((v.z-O0[2])/vs/PS);if(X<0||Y<0||Z<0||X>=PX||Y>=PY||Z>=PZ)return -1;const p=probe[X+PX*(Y+PY*Z)];return p<0?-2:.3*E[p*3]+.59*E[p*3+1]+.11*E[p*3+2];}
  function tick(dt){
   if(phase===0){phase=1;return 1;}
@@ -1192,20 +1197,19 @@ const vec3 giMn=vec3(${O0.map(v=>v.toFixed(3)).join(',')}),giSz=vec3(${[NX,NY,NZ
   fade=Math.min(1,fade+dt*1.2);U.giW.value=fade*fade*(3-2*fade);
   // the eye adapts: a little brighter in dim rooms, back to normal outside
   let want=1;if(mode==='walk'){const l=lumAt(cam.position);if(l>=0)want=NIGHT>.5?Math.max(.72,Math.min(1.25,Math.pow(.3/Math.max(.02,l),.35))):Math.max(1,Math.min(2.4,Math.pow(.52/Math.max(.02,l),.55)));else if(l===-2)want=expo;}
-  expo+=(want-expo)*Math.min(1,dt*2.2);return 1+(expo-1)*U.giW.value;}
- window.__giIdle=()=>!job&&!dirty;return {tick};
+  settling=fade<1||Math.abs(want-expo)>.004;expo+=(want-expo)*Math.min(1,dt*2.2);return 1+(expo-1)*U.giW.value;}
+ window.__giIdle=()=>!job&&!dirty&&!settling;return {tick};
 })();
 function frame(now){const raw=(now-last)/1000,dt=Math.min(.05,raw);last=now;
  WAT.t.value=now/1000;if(CAU){const day=Math.max(0,Math.min(1,sunDirAll.y*3))*(1-NIGHT),pl=LG.W.on?LG.W.dim:0;CAU.uI.value=.55*day;CAU.uN.value=.45*pl*NIGHT;}if(sun.shadow.map){SHU.uSM.value=sun.shadow.map.texture;SHU.uSMat.value.copy(sun.shadow.matrix);}SHU.uSun.value.copy(sunDirAll);if(RFL){RFL.uR.value.set(-sunDirAll.x,sunDirAll.y,-sunDirAll.z).normalize();RFL.uI.value=.5*Math.max(0,Math.min(1,(sunDirAll.y-.03)*4))*(1-NIGHT);}
- RES(raw);
- size();
+
  sections.forEach(p=>{const tx=-2.73+p.userData.slot*SW+.01,dx=tx-p.position.x,st=2.2*dt;if(dx)R.shadowMap.needsUpdate=true;p.position.x=Math.abs(dx)<st?tx:p.position.x+Math.sign(dx)*st;});
  if(mode==='walk')walkStep(dt);else place();fitShadow();sky.position.copy(cam.position);
  sunSpr.visible=sunDirAll.y>-0.02;if(sunSpr.visible){sunSpr.position.copy(cam.position).addScaledVector(sunDirAll,500);const lo=1-Math.min(1,Math.max(0,sunDirAll.y/0.25));sunSpr.material.color.setRGB(1,1-0.25*lo,1-0.55*lo);}
  moon.visible=moonUp;if(moonUp){moon.position.copy(cam.position).addScaledVector(moonDir,500);_v.copy(sunDirAll).addScaledVector(moonDir,-sunDirAll.dot(moonDir));_q.copy(cam.quaternion).invert();_v.applyQuaternion(_q);moon.material.rotation=Math.atan2(_v.y,_v.x);moon.material.opacity=skyU.night.value>.5?1:0.75;}
- ENV();
+ const env=ENV();
  if(GI)R.toneMappingExposure=BASEX*GI.tick(dt);
- R.render(S,cam);requestAnimationFrame(frame);}
+ const draw=RES(raw,env);size();if(draw)R.render(S,cam);requestAnimationFrame(frame);}
 requestAnimationFrame(frame);started=true;
 })();
 </script>
